@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Superstar Chess — browser rule tests</title>
+  <style>
+    body{font:16px/1.5 system-ui,sans-serif;max-width:900px;margin:2rem auto;padding:0 1rem;background:#0b1020;color:#f8fafc}
+    h1{font-size:1.6rem} .note{color:#cbd5e1} ol{padding-left:1.5rem} li{padding:.35rem 0}.pass{color:#86efac}.fail{color:#fca5a5}
+    iframe{position:absolute;width:1px;height:1px;left:-10000px;border:0}
+  </style>
+</head>
+<body>
+  <h1>Superstar Chess rule integration tests</h1>
+  <p class="note">These tests load the real game and execute legal move sequences against its in-page chess engine. They do not use a duplicate test implementation. Open this page in a browser; results appear below.</p>
+  <p id="summary" role="status" aria-live="polite">Loading game…</p>
+  <ol id="results"></ol>
+  <iframe id="game" title="Chess engine under test" src="index.html"></iframe>
+<script>
+'use strict';
+const frame=document.getElementById('game'),results=document.getElementById('results'),summary=document.getElementById('summary');
+function report(name,error){const li=document.createElement('li');li.className=error?'fail':'pass';li.textContent=`${error?'FAIL':'PASS'} — ${name}${error?`: ${error.message}`:''}`;results.appendChild(li);}
+frame.addEventListener('load',()=>{
+  const code=`(()=>{
+    const assert=(condition,message)=>{if(!condition)throw new Error(message);};
+    const square=s=>({r:8-Number(s[1]),c:s.charCodeAt(0)-97});
+    const position=(pieces,turn='w')=>{const s=initialGame();s.board=Array.from({length:8},()=>Array(8).fill(null));s.turn=turn;s.castling={K:false,Q:false,k:false,q:false};s.ep=null;s.halfmove=0;s.repetitions={};for(const [sq,p] of pieces){const {r,c}=square(sq);s.board[r][c]=p;}s.repetitions[positionKey(s)]=1;return s;};
+    const play=(s,from,to,promotion)=>{const a=square(from),b=square(to),m=legalMoves(s,s.turn).find(x=>x.fr===a.r&&x.fc===a.c&&x.tr===b.r&&x.tc===b.c&&(promotion?x.promotion===promotion:!x.promotion));assert(m,`Expected legal move ${from}-${to}${promotion||''}`);applyMove(s,m);return m;};
+    const tests=[];const test=(name,fn)=>{try{fn();tests.push({name,ok:true});}catch(error){tests.push({name,ok:false,error:error.message});}};
+    test('Castling legal move and rook relocation',()=>{const s=position([['e1','K'],['h1','R'],['a8','k']]);s.castling.K=true;const m=play(s,'e1','g1');assert(m.castle==='king','move is not marked king-side castle');assert(s.board[7][6]==='K'&&s.board[7][5]==='R'&&!s.board[7][7],'king/rook did not land on castled squares');assert(!s.castling.K&&!s.castling.Q,'king move did not clear castling rights');});
+    test('En passant capture removes the passed pawn',()=>{const s=position([['e1','K'],['a8','k'],['e5','P'],['d5','p']]);s.ep={r:2,c:3};const m=play(s,'e5','d6');assert(m.enPassant,'move is not marked en passant');assert(s.board[2][3]==='P'&&s.board[3][3]===null,'en-passant capture did not remove the pawn');assert(s.halfmove===0,'pawn capture did not reset the 50-move counter');});
+    test('Promotion offers all four pieces and applies selected piece',()=>{const s=position([['h1','K'],['h8','k'],['a7','P']]);const options=legalMoves(s,'w').filter(m=>m.fr===1&&m.fc===0&&m.tr===0&&m.tc===0);assert(['q','r','b','n'].every(p=>options.some(m=>m.promotion===p)),'not all promotion choices are legal');play(s,'a7','a8','n');assert(s.board[0][0]==='N','selected knight promotion was not applied');});
+    test('Check detection and checkmate are reflected in game state and status',()=>{const s=position([['a1','K'],['c2','Q'],['h8','k']]);game=s;assert(inCheck(game,'b'),'black king should be in check');render();assert(boardEl.children[7].classList.contains('in-check'),'checked king square is not highlighted');assert(legalMoves(game,'b').length>0,'check-only position should have an escape');const mate=initialGame();for(const [from,to] of [['f2','f3'],['e7','e5'],['g2','g4'],['d8','h4']])play(mate,from,to);game=mate;assert(inCheck(game,'w'),'Fool’s Mate did not give check');assert(legalMoves(game,'w').length===0,'Fool’s Mate should leave no legal response');assert(finishIfEnded(),'checkmate was not adjudicated as game over');assert(statusEl.textContent.includes('Checkmate'),'game status did not announce checkmate');});
+    test('Threefold repetition is detected from actual move cycles',()=>{const s=initialGame();for(let i=0;i<2;i++){play(s,'g1','f3');play(s,'g8','f6');play(s,'f3','g1');play(s,'f6','g8');}assert((s.repetitions[positionKey(s)]||0)>=3,'initial position did not reach three occurrences');assert(drawReason(s).includes('threefold'),'threefold draw was not detected');});
+    test('Fifty-move rule is detected after 100 reversible half-moves',()=>{const s=position([['e1','K'],['e8','k']]);s.halfmove=99;play(s,'e1','d1');assert(s.halfmove===100,'halfmove counter did not reach 100');assert(drawReason(s).includes('fifty-move'),'fifty-move draw was not detected');});
+    test('Insufficient material draw is detected and shown in game status',()=>{const s=position([['e1','K'],['e8','k']]);assert(drawReason(s).includes('insufficient'),'bare kings should be insufficient material');game=s;assert(finishIfEnded(),'insufficient material was not adjudicated');assert(statusEl.textContent.includes('insufficient material'),'draw reason was not announced in game');});
+    return tests;
+  })()`;
+  try{const outcomes=frame.contentWindow.eval(code);for(const result of outcomes)report(result.name,result.ok?null:new Error(result.error));const failed=outcomes.filter(x=>!x.ok).length;summary.textContent=`${outcomes.length-failed}/${outcomes.length} tests passed${failed?`; ${failed} failed`:''}.`;}
+  catch(error){summary.textContent='Tests could not run.';report('Test harness execution',error);}
+});
+</script>
+</body>
+</html>
